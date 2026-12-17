@@ -12,10 +12,10 @@
     # with -e wg_client_dns='1.1.1.1' to use a different resolver.
     wg_client_dns: 10.20.0.1
     # The endpoint IPv4 address is read automatically from OpenWrt's LAN.
-    # Route all IPv4 traffic through the WireGuard server (full tunnel).
-    # Override it with -e wg_client_allowed_ips='...' for split tunnelling.
-    # IPv6 is not included because the server playbook configures IPv4 only.
-    wg_client_allowed_ips: 0.0.0.0/0
+    # Empty means calculate the IPv4 full-tunnel routes while excluding the
+    # specified LANs and this inventory host's management address.
+    # Set -e wg_client_allowed_ips='...' to provide a custom route list.
+    wg_client_allowed_ips: ''
     # This file is created in clients/ beside playbooks/, not on
     # OpenWrt. `playbook_dir | dirname` is the project root for this playbook.
     # Override it with -e wg_client_config_file=/path/to/client.conf if needed.
@@ -27,9 +27,13 @@
         that:
           - wg_client_name is match('^[A-Za-z0-9_-]+$')
           - wg_client_dns | string | length > 0
+          - wg_client_name | length <= 15
         fail_msg: >-
-          Set valid wg_client_name and wg_client_dns values. Client names may
-          contain letters, digits, underscores, and hyphens.
+          Set a valid wg_client_name and non-empty wg_client_dns. Client names
+          may contain letters, digits, underscores, and hyphens, and must be
+          no longer than 15 characters so they are valid WireGuard interface
+          names. Invalid values stop the play before connecting to OpenWrt or
+          creating a peer/config file.
 
     - name: Read the WireGuard endpoint address from OpenWrt
       ansible.builtin.raw: |
@@ -73,6 +77,33 @@
     - name: Store the discovered WireGuard endpoint address
       ansible.builtin.set_fact:
         wg_endpoint_host: "{{ wireguard_endpoint_address.stdout | regex_replace('\\r', '') | trim }}"
+
+    - name: Calculate IPv4 routes excluding local networks and management host
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - >-
+            import ipaddress, sys;
+            routes = [ipaddress.ip_network('0.0.0.0/0')];
+            excluded = [ipaddress.ip_network('192.168.0.0/23'),
+            ipaddress.ip_network('192.168.8.0/23'),
+            ipaddress.ip_network(sys.argv[1] + '/32')];
+            routes = [part for network in routes for part in
+            (list(network.address_exclude(excluded[0])) if excluded[0].subnet_of(network) else [network])];
+            routes = [part for network in routes for part in
+            (list(network.address_exclude(excluded[1])) if excluded[1].subnet_of(network) else [network])];
+            routes = [part for network in routes for part in
+            (list(network.address_exclude(excluded[2])) if excluded[2].subnet_of(network) else [network])];
+            print(', '.join(map(str, sorted(routes, key=lambda item: (int(item.network_address), item.prefixlen)))))
+          - "{{ hostvars[inventory_hostname].ansible_host | default(inventory_hostname) }}"
+      delegate_to: localhost
+      register: calculated_client_routes
+      changed_when: false
+
+    - name: Select the client AllowedIPs value
+      ansible.builtin.set_fact:
+        wg_client_allowed_ips_rendered: "{{ wg_client_allowed_ips if wg_client_allowed_ips | length > 0 else calculated_client_routes.stdout }}"
 
   tasks:
     - name: Create the client peer and render its WireGuard configuration
@@ -212,16 +243,23 @@
           exit 1
         fi
 
+        # Windows names ending in _w, _wd, _wN, or _wdN use the DNS directive;
+        # Ubuntu names use resolvectl hooks so DNS is reverted on shutdown.
         cat <<EOF
         [Interface]
         PrivateKey = $client_private_key
         Address = $client_address
+        {% if wg_client_name is match('.*(_w|_wd|_w[0-9]|_wd[0-9])$') %}
         DNS = {{ wg_client_dns }}
+        {% else %}
+        PostUp = resolvectl dns %i {{ wg_client_dns }}; resolvectl domain %i ~.
+        PreDown = resolvectl revert %i
+        {% endif %}
 
         [Peer]
         PublicKey = $server_public_key
         Endpoint = {{ wg_endpoint_host }}:{{ wg_port }}
-        AllowedIPs = {{ wg_client_allowed_ips }}
+        AllowedIPs = {{ wg_client_allowed_ips_rendered }}
         PersistentKeepalive = 25
         EOF
       register: wireguard_client_config

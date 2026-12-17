@@ -3,5 +3,6 @@
 /clients/
 /disk/
 /keys/
+/server-keys/
 /output/
 *.ini

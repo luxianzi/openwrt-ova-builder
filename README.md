@@ -392,8 +392,28 @@ option prevents the playbook from discovering the WireGuard endpoint address:
   -e lan_interface=relay
 ```
 
-This example writes `clients/xianzi_lu.conf`. A client name cannot be created
-twice; use a new `wg_client_name` when running the playbook again.
+The client name is also used as the output filename (with `.conf` appended).
+Names default to Ubuntu style. Names ending exactly in `_w`, `_wd`, `_w` plus
+one digit, or `_wd` plus one digit select Windows style; all other valid names
+select Ubuntu style. Examples:
+
+- `na_yang_1`: Ubuntu, first operator, second configuration file.
+- `na_yang_d`: Ubuntu, second operator, first configuration file.
+- `na_yang_w1`: Windows, first operator, second configuration file.
+- `na_yang_wd1`: Windows, second operator, first configuration file.
+- `na_yang_w` and `na_yang_wd`: Windows names without a file-number suffix.
+
+The selected inventory determines the WireGuard server/endpoint. The name
+pattern selects the client profile format. A client name cannot be created
+twice on the same server; use a new name when running the playbook again.
+
+Ubuntu profiles apply `wg_client_dns` through `resolvectl` when the tunnel
+comes up and revert that interface's resolver settings when it goes down.
+Windows profiles retain the `DNS = ...` directive. By default, both profiles'
+`AllowedIPs` route all IPv4 traffic through the tunnel, excluding
+`192.168.0.0/23`, `192.168.8.0/23`, and the inventory target's `ansible_host`
+address. Set `wg_client_allowed_ips` explicitly to replace that calculated
+route list.
 
 The following example customizes the generated configuration:
 
@@ -415,10 +435,10 @@ Supported Ansible variables:
 | --- | --- | --- | --- |
 | `wg_interface` | `wgserver` | No | Name of the server's WireGuard UCI interface. It must match the interface configured on the server. |
 | `wg_port` | `51820` | No | Server UDP port written to the client configuration. It must match the server's listening port. |
-| `wg_client_name` | `client1` | No | Client name used for the server-side peer section and default output filename. It may contain only letters, digits, underscores, and hyphens. Setting it explicitly is recommended. |
+| `wg_client_name` | `client1` | No | Client name used for the server-side peer section and output filename. Names ending exactly in `_w`, `_wd`, `_w` plus one digit, or `_wd` plus one digit select Windows style; all other names select Ubuntu style. It may contain letters, digits, underscores, and hyphens and must be no longer than 15 characters. Longer names fail validation before the playbook connects to OpenWrt or creates a peer or file. |
 | `lan_interface` | `lan` | No | Logical OpenWrt interface from which the playbook discovers the server's WireGuard endpoint address. Set it to `relay` when the target is a relay image. |
-| `wg_client_dns` | `10.20.0.1` | No | DNS server written to the client's `[Interface]` section. It cannot be empty and should be reachable through the tunnel. |
-| `wg_client_allowed_ips` | `0.0.0.0/0` | No | Value written to `AllowedIPs` in the client's `[Peer]` section. The default enables an IPv4 full tunnel; override it with the required networks for split tunneling. |
+| `wg_client_dns` | `10.20.0.1` | No | DNS server for the client profile. Ubuntu uses `resolvectl` hooks; Windows uses `DNS = ...`. It cannot be empty and should be reachable through the tunnel. |
+| `wg_client_allowed_ips` | Calculated | No | Optional explicit `AllowedIPs` value. By default, an IPv4 full tunnel excludes `192.168.0.0/23`, `192.168.8.0/23`, and the inventory target's `ansible_host` address. |
 | `wg_client_config_file` | `clients/<wg_client_name>.conf` | No | Output path on the Ansible controller. The default path is under the project root; an absolute path may also be supplied. |
 
 The playbook discovers the endpoint address and allocates the client tunnel
