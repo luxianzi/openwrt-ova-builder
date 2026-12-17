@@ -400,8 +400,8 @@ select Ubuntu style. Examples:
 - `na_yang_1`: Ubuntu, first operator, second configuration file.
 - `na_yang_d`: Ubuntu, second operator, first configuration file.
 - `na_yang_w1`: Windows, first operator, second configuration file.
-- `na_yang_wd1`: Windows, second operator, first configuration file.
-- `na_yang_w` and `na_yang_wd`: Windows names without a file-number suffix.
+- `na_yang_wd1`: Windows, second operator, second configuration file.
+- `na_yang_w` and `na_yang_wd`: Windows names, first configuration file.
 
 The selected inventory determines the WireGuard server/endpoint. The name
 pattern selects the client profile format. A client name cannot be created
